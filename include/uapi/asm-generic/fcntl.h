@@ -52,6 +52,12 @@
 #ifndef O_DIRECTORY
 #define O_DIRECTORY	00200000	/* must be a directory */
 #endif
+#ifndef __O_TMPFILE
+#define __O_TMPFILE 020000000
+#endif
+#ifndef O_TMPFILE
+#define O_TMPFILE (__O_TMPFILE | O_DIRECTORY)
+#endif
 #ifndef O_NOFOLLOW
 #define O_NOFOLLOW	00400000	/* don't follow links */
 #endif
