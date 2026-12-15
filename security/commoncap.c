@@ -253,6 +253,13 @@ static inline int cap_inh_is_capped(void)
  * process's capability sets.  The changes are made to the proposed new
  * credentials, and assuming no error, will be committed by the caller of LSM.
  */
+static inline bool cap_ambient_invariant_ok(const struct cred *cred)
+{
+	return cap_issubset(cred->cap_ambient,
+			    cap_intersect(cred->cap_permitted,
+					  cred->cap_inheritable));
+}
+
 int cap_capset(struct cred *new,
 	       const struct cred *old,
 	       const kernel_cap_t *effective,
@@ -283,6 +290,10 @@ int cap_capset(struct cred *new,
 	new->cap_effective   = *effective;
 	new->cap_inheritable = *inheritable;
 	new->cap_permitted   = *permitted;
+	new->cap_ambient = cap_intersect(new->cap_ambient,
+					 cap_intersect(*permitted, *inheritable));
+	if (WARN_ON(!cap_ambient_invariant_ok(new)))
+		return -EINVAL;
 	return 0;
 }
 
@@ -503,6 +514,14 @@ int cap_bprm_set_creds(struct linux_binprm *bprm)
 	if (ret < 0)
 		return ret;
 
+	if (has_cap || !uid_eq(new->euid, old->uid) || !gid_eq(new->egid, old->gid)) {
+		cap_clear(new->cap_ambient);
+	} else if (!cap_isclear(new->cap_ambient)) {
+		new->cap_permitted = cap_combine(new->cap_permitted,
+						 new->cap_ambient);
+		effective = true;
+	}
+
 	root_uid = make_kuid(new->user_ns, 0);
 
 	if (!issecure(SECURE_NOROOT)) {
@@ -554,6 +573,9 @@ skip:
 		}
 		new->cap_permitted = cap_intersect(new->cap_permitted,
 						   old->cap_permitted);
+		new->cap_ambient = cap_intersect(new->cap_ambient,
+						 cap_intersect(new->cap_permitted,
+							       new->cap_inheritable));
 	}
 
 	new->suid = new->fsuid = new->euid;
@@ -944,6 +966,40 @@ int cap_task_prctl(int option, unsigned long arg2, unsigned long arg3,
 			new->securebits |= issecure_mask(SECURE_KEEP_CAPS);
 		else
 			new->securebits &= ~issecure_mask(SECURE_KEEP_CAPS);
+		goto changed;
+
+	case PR_CAP_AMBIENT:
+		if (arg2 == PR_CAP_AMBIENT_CLEAR_ALL) {
+			if (arg3 | arg4 | arg5) {
+				error = -EINVAL;
+				goto error;
+			}
+			cap_clear(new->cap_ambient);
+			goto changed;
+		}
+		if ((!cap_valid(arg3)) | arg4 | arg5) {
+			error = -EINVAL;
+			goto error;
+		}
+		if (arg2 == PR_CAP_AMBIENT_IS_SET) {
+			error = !!cap_raised(current_cred()->cap_ambient, arg3);
+			goto no_change;
+		} else if (arg2 != PR_CAP_AMBIENT_RAISE &&
+			   arg2 != PR_CAP_AMBIENT_LOWER) {
+			error = -EINVAL;
+			goto error;
+		}
+		if (arg2 == PR_CAP_AMBIENT_RAISE &&
+		    (!cap_raised(current_cred()->cap_permitted, arg3) ||
+		     !cap_raised(current_cred()->cap_inheritable, arg3) ||
+		     issecure(SECURE_NO_CAP_AMBIENT_RAISE))) {
+			error = -EPERM;
+			goto error;
+		}
+		if (arg2 == PR_CAP_AMBIENT_RAISE)
+			cap_raise(new->cap_ambient, arg3);
+		else
+			cap_lower(new->cap_ambient, arg3);
 		goto changed;
 
 	default:

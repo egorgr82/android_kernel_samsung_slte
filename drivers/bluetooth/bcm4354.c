@@ -42,7 +42,7 @@
 
 #define BT_LPM_ENABLE
 
-#ifdef CONFIG_SOC_EXYNOS5422
+#if defined(CONFIG_SOC_EXYNOS5422) || defined(CONFIG_SOC_EXYNOS5430)
 #define BT_UPORT 0
 #else
 #define BT_UPORT 3
