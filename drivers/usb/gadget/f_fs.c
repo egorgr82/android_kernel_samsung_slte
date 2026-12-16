@@ -758,11 +758,17 @@ static ssize_t ffs_epfile_io(struct file *file,
 	char *data = NULL;
 	ssize_t ret;
 	int halt;
+	size_t data_len = len;
 
 	goto first_try;
 	do {
 		spin_unlock_irq(&epfile->ffs->eps_lock);
 		mutex_unlock(&epfile->mutex);
+
+		if (read) {
+			kfree(data);
+			data = NULL;
+		}
 
 first_try:
 		/* Are we still active? */
@@ -795,7 +801,17 @@ first_try:
 
 		/* Allocate & copy */
 		if (!halt && !data) {
-			data = kzalloc(len, GFP_KERNEL);
+		data_len = len;
+		if (read && likely(ep->ep)) {
+			const struct usb_endpoint_descriptor *desc =
+				ACCESS_ONCE(ep->ep->desc);
+			size_t maxp = desc ?
+				(le16_to_cpu(desc->wMaxPacketSize) & 0x7ff) :
+				ep->ep->maxpacket;
+			if (maxp)
+				data_len = len ? roundup(len, maxp) : maxp;
+		}
+		data = kzalloc(data_len, GFP_KERNEL);
 			if (unlikely(!data))
 				return -ENOMEM;
 
@@ -838,7 +854,7 @@ first_try:
 		req->context  = &done;
 		req->complete = ffs_epfile_io_complete;
 		req->buf      = data;
-		req->length   = len;
+		req->length   = data_len;
 
 		ret = usb_ep_queue(ep->ep, req, GFP_ATOMIC);
 
@@ -851,9 +867,15 @@ first_try:
 			usb_ep_dequeue(ep->ep, req);
 		} else {
 			ret = ep->status;
-			if (read && ret > 0 &&
-			    unlikely(copy_to_user(buf, data, ret)))
-				ret = -EFAULT;
+			if (read && ret > 0) {
+				if (unlikely((size_t)ret > len)) {
+					pr_warn("%s: read %zd > requested %zu\n",
+						__func__, ret, len);
+					ret = -EOVERFLOW;
+				} else if (unlikely(copy_to_user(buf, data, ret))) {
+					ret = -EFAULT;
+				}
+			}
 		}
 	}
 
