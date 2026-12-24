@@ -1072,6 +1072,8 @@ static int pacific_aif2_hw_params(struct snd_pcm_substream *substream,
 			rtd->dai_link->name, substream->stream,
 			params_channels(params), params_rate(params));
 
+	pacific_set_media_clocking(priv);
+
 	prate = params_rate(params);
 	switch (prate) {
 	case 8000:
