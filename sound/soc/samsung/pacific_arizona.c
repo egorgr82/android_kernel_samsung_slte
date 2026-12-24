@@ -1072,8 +1072,6 @@ static int pacific_aif2_hw_params(struct snd_pcm_substream *substream,
 			rtd->dai_link->name, substream->stream,
 			params_channels(params), params_rate(params));
 
-	pacific_set_media_clocking(priv);
-
 	prate = params_rate(params);
 	switch (prate) {
 	case 8000:
@@ -1617,6 +1615,10 @@ static int pacific_late_probe(struct snd_soc_card *card)
 				       SND_SOC_CLOCK_IN);
 	if (ret < 0)
 		dev_err(card->dev, "Failed to set ASYSCLK to FLL2 %d\n", ret);
+
+	pacific_set_media_clocking(priv);
+	snd_soc_update_bits(codec, ARIZONA_SAMPLE_RATE_1,
+			    ARIZONA_SAMPLE_RATE_1_MASK, 0x03);
 
 	wake_lock_init(&priv->wake_lock, WAKE_LOCK_SUSPEND,
 				"pacific-voicewakeup");
